@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "book": {
+    "headers": ["货位仓", "内部货号", "实际在库", "可售数量"],
+    "columns": {"warehouse": "货位仓", "sku": "内部货号", "quantity": "实际在库"}
+  },
+  "count": {
+    "headers": ["扫码编号", "盘点件数", "库区"],
+    "columns": {"warehouse": "库区", "sku": "扫码编号", "quantity": "盘点件数"}
+  }
+}

@@ -28,6 +28,14 @@ CSV 省略「一致」行，但仍保留未盘及账面无记录；终端汇总�
 
 Excel 报告中仓库、SKU、状态是文本，件数仍是数字。前导零和长 SKU 不会被当作数字改写；源 CSV 若已经丢了数字，工具无法还原。
 
+## 复用其他仓库的导入规则（命令行）
+
+不同系统把同一列叫「区域」「配送仓」或「库区」时，不必每次手工改 CSV。按两份表分别配置仓库（warehouse）、SKU（sku）、代表物理件数的数量（quantity）。先复制 [虚构示例规则](examples/import-profile/profile.json)，在 headers 写下该来源的完整表头，在 columns 指定用哪三列。不要把「可售」「已预留」误选成物理库存。
+
+    py -3 stockdiff.py examples/import-profile/book.csv examples/import-profile/count.csv --profile examples/import-profile/profile.json -o review.xlsx
+
+列顺序可以变；新增、缺失或重复列都会停止，不产生报告。先核实新表头含义再改规则，不自动挑相似列。规则文件只含列名，不需要上传库存或订单。省略 --profile 时仍按原有标准列名识别。当前桌面预览分支尚不支持导入规则。
+
 ## 输入约定
 
 - 账面：`仓库,SKU,账面数`；实盘：`仓库,SKU,实盘数`。也支持 `warehouse,sku,expected` / `warehouse,sku,counted`。可以有其他列。

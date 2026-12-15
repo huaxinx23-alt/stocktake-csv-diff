@@ -3,6 +3,7 @@
 import argparse
 import csv
 import io
+import json
 import re
 import sys
 from collections import Counter
@@ -19,7 +20,71 @@ ALIASES = {
 }
 FIELDS = ("仓库", "SKU", "账面数", "实盘数", "差额", "状态")
 
-def read_rows(path, kind, encoding):
+def header_key(value):
+    return value.strip().lstrip("\ufeff").casefold()
+
+
+def _unique_pairs(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"规则字段重复：{key!r}")
+        fields[key] = value
+    return fields
+
+
+def load_profile(path):
+    try:
+        with path.open(encoding="utf-8-sig") as source:
+            raw = json.load(source, object_pairs_hook=_unique_pairs)
+        if (not isinstance(raw, dict) or set(raw) != {"version", "book", "count"}
+                or type(raw["version"]) is not int or raw["version"] != 1):
+            raise ValueError("须包含 version: 1、book 和 count")
+        profile = {}
+        required = {"warehouse", "sku", "quantity"}
+        for role, label in (("book", "账面表"), ("count", "实盘表")):
+            entry = raw[role]
+            if not isinstance(entry, dict) or set(entry) != {"headers", "columns"}:
+                raise ValueError(f"{label}规则须包含 headers 和 columns")
+            names, columns = entry["headers"], entry["columns"]
+            if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+                raise ValueError(f"{label} headers 须为表头名称列表")
+            expected = [header_key(n) for n in names]
+            if len(expected) < 3 or "" in expected or len(set(expected)) != len(expected):
+                raise ValueError(f"{label} headers 须为不重复的非空列名")
+            if (not isinstance(columns, dict) or set(columns) != required
+                    or not all(isinstance(n, str) for n in columns.values())):
+                raise ValueError(f"{label} columns 须指定 warehouse、sku 和 quantity")
+            mapping = {key: header_key(n) for key, n in columns.items()}
+            if len(set(mapping.values())) != len(required) or set(mapping.values()) - set(expected):
+                raise ValueError(f"{label}映射须指向三个不同的已声明表头")
+            profile[role] = (set(expected), mapping)
+        return profile
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"导入规则 {path.name}：{exc}") from exc
+
+
+def mapped_fields(header, kind, profile):
+    if profile is not None:
+        expected, mapping = profile
+        actual = set(header)
+        if len(actual) != len(header):
+            raise ValueError("当前表头有重复列，无法应用导入规则")
+        if actual != expected:
+            show = lambda keys: "、".join(repr(k) for k in sorted(keys)) or "无"
+            raise ValueError(f"表头与导入规则不一致：缺少 {show(expected - actual)}；新增 {show(actual - expected)}")
+        return {"warehouse": header.index(mapping["warehouse"]), "sku": header.index(mapping["sku"]),
+                kind: header.index(mapping["quantity"])}
+    fields = {}
+    for key in ("warehouse", "sku", kind):
+        matches = [i for i, value in enumerate(header) if value in {v.casefold() for v in ALIASES[key]}]
+        if len(matches) != 1:
+            raise ValueError(f"必须恰好有一个 {key} 列，可用列名：{'、'.join(sorted(ALIASES[key]))}")
+        fields[key] = matches[0]
+    return fields
+
+
+def read_rows(path, kind, encoding, profile=None):
     try:
         raw = path.open(encoding=encoding, newline="")
     except OSError as exc:
@@ -30,13 +95,8 @@ def read_rows(path, kind, encoding):
             header = next(reader, None)
             if not header:
                 raise ValueError("缺少表头")
-            header = [v.strip().lstrip("\ufeff").casefold() for v in header]
-            fields = {}
-            for key in ("warehouse", "sku", kind):
-                matches = [i for i, value in enumerate(header) if value in {v.casefold() for v in ALIASES[key]}]
-                if len(matches) != 1:
-                    raise ValueError(f"必须恰好有一个 {key} 列，可用列名：{'、'.join(sorted(ALIASES[key]))}")
-                fields[key] = matches[0]
+            header = [header_key(v) for v in header]
+            fields = mapped_fields(header, kind, profile)
             found = {}
             for row in reader:
                 if not any(v.strip() for v in row):
@@ -161,12 +221,14 @@ def main(argv=None):
     parser.add_argument("count", type=Path, help="实盘 CSV")
     parser.add_argument("-o", "--output", type=Path, required=True, help="报告路径（.xlsx 为 Excel，其余为 CSV），不覆盖已存在文件")
     parser.add_argument("--exceptions-only", action="store_true", help="只输出盘盈、盘亏、未盘或账面无记录；汇总仍统计全部")
+    parser.add_argument("--profile", type=Path, help="可选 JSON 导入规则；表头变化时停止")
     for name in ("book", "count"):
         parser.add_argument("--" + name + "-encoding", choices=("utf-8-sig", "gb18030"), default="utf-8-sig")
     args = parser.parse_args(argv)
     try:
-        book = read_rows(args.book, "book", args.book_encoding)
-        count = read_rows(args.count, "count", args.count_encoding)
+        profile = load_profile(args.profile) if args.profile else {}
+        book = read_rows(args.book, "book", args.book_encoding, profile.get("book"))
+        count = read_rows(args.count, "count", args.count_encoding, profile.get("count"))
         if not book and not count:
             raise ValueError("两份文件都没有数据行")
         rows = list(reconcile(book, count))

@@ -1,4 +1,5 @@
 import csv
+import json
 import os
 import subprocess
 import sys
@@ -140,6 +141,48 @@ class StockDiffTests(unittest.TestCase):
         r = self.cli(ROOT/"examples/book.csv", ROOT/"examples/count.csv", self.folder/"report.csv")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr, "")
+
+    def test_profile_uses_explicit_physical_stock_after_column_reordering(self):
+        profile = ROOT / "examples/import-profile/profile.json"
+        book = self.source("reordered.csv", "可售数量,货位仓,实际在库,内部货号\n5,示例东仓,12,00017\n")
+        count = self.source("counts.csv", "库区,扫码编号,盘点件数\n示例东仓,00017,9\n")
+        before = book.read_bytes(), count.read_bytes(), profile.read_bytes()
+        result = self.folder / "review.csv"
+        r = self.cli(book, count, result, "--profile", str(profile))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with result.open(encoding="utf-8-sig", newline="") as f:
+            row = next(csv.DictReader(f))
+        self.assertEqual((row["SKU"], row["账面数"], row["实盘数"], row["差额"], row["状态"]),
+                         ("00017", "12", "9", "-3", "盘亏"))
+        self.assertEqual(before, (book.read_bytes(), count.read_bytes(), profile.read_bytes()))
+
+    def test_profile_blocks_changed_and_duplicate_headers(self):
+        demo = ROOT / "examples/import-profile"
+        for header, notice in (("货位仓,内部货号,库存数量,可售数量", "实际在库"),
+                               ("货位仓,内部货号,实际在库,实际在库", "重复列"),
+                               ("货位仓,内部货号,实际在库,可售数量,新增列", "新增列")):
+            with self.subTest(header=header):
+                book = self.source("changed.csv", header + "\n")
+                result = self.folder / "bad.xlsx"
+                r = self.cli(book, demo/"count.csv", result, "--profile", str(demo/"profile.json"))
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(notice, r.stderr)
+                self.assertFalse(result.exists())
+
+    def test_profile_rejects_duplicate_json_and_ambiguous_mapping(self):
+        demo = ROOT / "examples/import-profile"
+        spec = json.loads((demo/"profile.json").read_text(encoding="utf-8"))
+        spec["book"]["columns"]["sku"] = spec["book"]["columns"]["warehouse"]
+        bad = (('{"version":1,"version":1,"book":{},"count":{}}', "字段重复"),
+               (json.dumps(spec, ensure_ascii=False), "三个不同"))
+        for body, notice in bad:
+            with self.subTest(notice=notice):
+                profile = self.source("bad.json", body)
+                result = self.folder / "bad.csv"
+                r = self.cli(demo/"book.csv", demo/"count.csv", result, "--profile", str(profile))
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(notice, r.stderr)
+                self.assertFalse(result.exists())
 
     def test_no_overwrite(self):
         target = self.source("report.csv", "keep")
