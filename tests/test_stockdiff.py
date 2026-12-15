@@ -123,6 +123,24 @@ class StockDiffTests(unittest.TestCase):
         self.assertIn("整件数", result.stderr)
         self.assertFalse(rejected.exists())
 
+    def test_warns_if_whole_warehouse_appears_only_on_one_side(self):
+        book = self.source("book.csv", "仓库,SKU,账面数\n自发仓,00017,5\n自发仓,00018,2\n云仓,00017,6\n")
+        count = self.source("count.csv", "仓库,SKU,实盘数\n自发,00017,5\n云仓,00017,6\n")
+        dest = self.folder / "report.csv"
+        r = self.cli(book, count, dest, "--exceptions-only", encoding="cp1252")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("仅出现在账面表的仓库：'自发仓'（2 行）", r.stderr)
+        self.assertIn("仅出现在实盘表的仓库：'自发'（1 行）", r.stderr)
+        self.assertNotIn("云仓", r.stderr)
+        with dest.open(encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.DictReader(f))
+        self.assertCountEqual([row["状态"] for row in rows], ["未盘", "未盘", "账面无记录"])
+
+    def test_no_warehouse_warning_when_names_agree(self):
+        r = self.cli(ROOT/"examples/book.csv", ROOT/"examples/count.csv", self.folder/"report.csv")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr, "")
+
     def test_no_overwrite(self):
         target = self.source("report.csv", "keep")
         result = self.cli(ROOT/"examples/book.csv", ROOT/"examples/count.csv", target)

@@ -59,6 +59,20 @@ def read_rows(path, kind, encoding):
         except (ValueError, csv.Error) as exc:
             raise ValueError(f"{path.name}，第 {max(reader.line_num, 1)} 行附近：{exc}") from exc
 
+def warehouse_notices(book, count):
+    """Name whole warehouses seen on one side, without guessing aliases."""
+    left = Counter(warehouse for warehouse, _ in book)
+    right = Counter(warehouse for warehouse, _ in count)
+    for label, here, other in (("账面表", left, right), ("实盘表", right, left)):
+        unique = sorted(here.keys() - other.keys())
+        if unique:
+            details = "，".join(f"{name!r}（{here[name]} 行）" for name in unique[:10])
+            if len(unique) > 10:
+                rest = unique[10:]
+                details += f"，另有 {len(rest)} 个名称（{sum(here[name] for name in rest)} 行）"
+            yield f"仅出现在{label}的仓库：{details}。请核对名称或确认是否漏导，未自动合并。"
+
+
 def reconcile(book, count):
     for wh, sku in sorted(book.keys() | count.keys()):
         key = (wh, sku)
@@ -178,6 +192,8 @@ def main(argv=None):
     if args.exceptions_only:
         coverage = f"核对 {len(rows)} 行，输出 {len(report_rows)} 条待核对记录"
     print(f"已生成 {args.output}：{coverage}；" + "、".join(f"{k} {v}" for k, v in sorted(summary.items())))
+    for notice in warehouse_notices(book, count):
+        print(notice, file=sys.stderr)
     return 0
 
 def cli_entry():
