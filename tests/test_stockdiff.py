@@ -50,6 +50,27 @@ class StockDiffTests(unittest.TestCase):
                                 "9000000000000002": ("", "未盘")})
         self.assertEqual(before, (book.read_bytes(), count.read_bytes()))
 
+    def test_exceptions_only_retains_unresolved_rows(self):
+        out = self.folder / "report.csv"
+        r = self.cli(ROOT/"examples/book.csv", ROOT/"examples/count.csv", out, "--exceptions-only")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with out.open(encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 6)
+        self.assertCountEqual([row["状态"] for row in rows],
+                              ["盘亏", "盘亏", "盘盈", "未盘", "未盘", "账面无记录"])
+
+    def test_exceptions_only_all_match(self):
+        book = self.source("book.csv", "warehouse,sku,book\nA,01,0\n")
+        count = self.source("count.csv", "warehouse,sku,count\nA,01,0\n")
+        out = self.folder / "report.csv"
+        r = self.cli(book, count, out, "--exceptions-only")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with out.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            self.assertEqual(reader.fieldnames, ["仓库", "SKU", "账面数", "实盘数", "差额", "状态"])
+            self.assertEqual(list(reader), [])
+
     def test_no_overwrite(self):
         target = self.source("report.csv", "keep")
         result = self.cli(ROOT/"examples/book.csv", ROOT/"examples/count.csv", target)

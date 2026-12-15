@@ -78,6 +78,7 @@ def main(argv=None):
     parser.add_argument("book", type=Path, help="账面 CSV")
     parser.add_argument("count", type=Path, help="实盘 CSV")
     parser.add_argument("-o", "--output", type=Path, required=True, help="报告路径，不覆盖已存在文件")
+    parser.add_argument("--exceptions-only", action="store_true", help="只输出盘盈、盘亏、未盘或账面无记录；汇总仍统计全部")
     for name in ("book", "count"):
         parser.add_argument("--" + name + "-encoding", choices=("utf-8-sig", "gb18030"), default="utf-8-sig")
     args = parser.parse_args(argv)
@@ -87,11 +88,12 @@ def main(argv=None):
         if not book and not count:
             raise ValueError("两份文件都没有数据行")
         rows = list(reconcile(book, count))
+        report_rows = [row for row in rows if row[-1] != "一致"] if args.exceptions_only else rows
         # Validate and serialize completely before creating the output.
         out = io.StringIO(newline="")
         writer = csv.writer(out)
         writer.writerow(FIELDS)
-        for wh, sku, expected, observed, delta, status in rows:
+        for wh, sku, expected, observed, delta, status in report_rows:
             writer.writerow((spreadsheet_text(wh), spreadsheet_text(sku), expected, observed, delta, status))
         with args.output.open("x", encoding="utf-8-sig", newline="") as target:
             target.write(out.getvalue())
@@ -99,7 +101,10 @@ def main(argv=None):
         print(f"未能生成报告：{exc}", file=sys.stderr)
         return 2
     summary = Counter(row[-1] for row in rows)
-    print(f"已生成 {args.output}：共 {len(rows)} 行；" + "、".join(f"{k} {v}" for k, v in sorted(summary.items())))
+    coverage = f"共 {len(rows)} 行"
+    if args.exceptions_only:
+        coverage = f"核对 {len(rows)} 行，输出 {len(report_rows)} 条待核对记录"
+    print(f"已生成 {args.output}：{coverage}；" + "、".join(f"{k} {v}" for k, v in sorted(summary.items())))
     return 0
 
 if __name__ == "__main__":

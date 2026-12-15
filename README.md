@@ -12,6 +12,14 @@ py -3 stockdiff.py examples/book.csv examples/count.csv -o report.csv
 
 Linux/macOS 可用 `python3` 替代 `py -3`。输出必须是尚未存在的路径。示例全是虚构数据。示例中自发仓的 00017 少了 3 件，云仓的 00017 一致；00020 明确实盘为 0，算盘亏；00019 实盘空白，算未盘；00022 在实盘表中没有记录，也算未盘；00021 没有账面记录，单列待查，不擅自按账面 0 算盘盈。
 
+若只想处理异常，不必在 Excel 里手动筛选。加上 `--exceptions-only`：
+
+```powershell
+py -3 stockdiff.py examples/book.csv examples/count.csv -o exceptions.csv --exceptions-only
+```
+
+CSV 省略「一致」行，但仍保留未盘及账面无记录；终端汇总仍统计全部。全部一致时，异常 CSV 只有表头。
+
 ## 输入约定
 
 - 账面：`仓库,SKU,账面数`；实盘：`仓库,SKU,实盘数`。也支持 `warehouse,sku,expected` / `warehouse,sku,counted`。可以有其他列。
