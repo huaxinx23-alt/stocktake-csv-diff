@@ -19,9 +19,10 @@ ALIASES = {
 }
 FIELDS = ("仓库", "SKU", "账面数", "实盘数", "差额", "状态")
 
-def read_rows(path, kind, encoding):
+def read_rows(path, kind, encoding, *, snapshot=None):
     try:
-        raw = path.open(encoding=encoding, newline="")
+        raw = (path.open(encoding=encoding, newline="") if snapshot is None else
+               io.TextIOWrapper(io.BytesIO(snapshot), encoding=encoding, newline=""))
     except OSError as exc:
         raise ValueError(f"{path}: {exc}") from exc
     with raw:

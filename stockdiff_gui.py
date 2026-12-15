@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Optional desktop front end for stockdiff; all files stay on the device."""
+import hashlib
 import sys
 from collections import Counter
 from pathlib import Path
@@ -12,13 +13,48 @@ PREVIEW_LIMIT = 500
 ENCODINGS = ("utf-8-sig", "gb18030")
 
 
-def build_preview(book_path, count_path, book_encoding, count_encoding):
-    book = read_rows(book_path, "book", book_encoding)
-    count = read_rows(count_path, "count", count_encoding)
+class PreviewOutOfDate(ValueError):
+    """An input changed or could not be checked."""
+
+
+def _preview_result(book, count):
     if not book and not count:
         raise ValueError("两份文件都没有数据行")
     rows = tuple(reconcile(book, count))
     return rows, tuple(warehouse_notices(book, count))
+
+
+def build_preview(book_path, count_path, book_encoding, count_encoding):
+    return _preview_result(read_rows(book_path, "book", book_encoding),
+                           read_rows(count_path, "count", count_encoding))
+
+
+def capture_preview(book_path, count_path, book_encoding, count_encoding):
+    inputs = ((book_path, "book", book_encoding),
+              (count_path, "count", count_encoding))
+    parsed, sources = [], []
+    for path, role, encoding in inputs:
+        path = path.absolute()
+        data = path.read_bytes()
+        parsed.append(read_rows(path, role, encoding, snapshot=data))
+        sources.append((path, hashlib.sha256(data).digest()))
+        del data
+    rows, notes = _preview_result(*parsed)
+    return rows, notes, tuple(sources)
+
+
+def export_preview(target, rows, sources):
+    for label, (path, expected) in zip(("账面表", "实盘表"), sources):
+        digest = hashlib.sha256()
+        try:
+            with path.open("rb") as source:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    digest.update(chunk)
+        except OSError as exc:
+            raise PreviewOutOfDate(f"{label}无法读取，请重新核对预览。") from exc
+        if digest.digest() != expected:
+            raise PreviewOutOfDate(f"{label}已更改，请重新核对预览。")
+    write_report(target, rows)
 
 
 def visible_rows(rows, exceptions_only):
@@ -49,6 +85,7 @@ def build_window(root):
     warnings = tk.StringVar(root, "")
     rows = ()
     preview_key = None
+    sources = ()
     busy = False
     pending = Queue()
 
@@ -106,8 +143,9 @@ def build_window(root):
                    + (f"（屏幕只预览前 {PREVIEW_LIMIT} 行）。" if len(selection) > PREVIEW_LIMIT else "。"))
 
     def invalidate(*_):
-        nonlocal rows, preview_key
+        nonlocal rows, preview_key, sources
         rows = ()
+        sources = ()
         preview_key = None
         clear_grid()
         warnings.set("")
@@ -137,6 +175,8 @@ def build_window(root):
             filter_button.state(["!disabled"])
             preview_button.configure(state="normal")
             if error:
+                if isinstance(error, PreviewOutOfDate):
+                    invalidate()
                 status.set(f"未完成：{error}")
                 if preview_key is not None and preview_key == key():
                     export_button.configure(state="normal")
@@ -154,17 +194,17 @@ def build_window(root):
         snapshot = key()
         status.set("正在核对…")
         def done(result):
-            nonlocal rows, preview_key
+            nonlocal rows, preview_key, sources
             if snapshot != key():
                 status.set("输入在核对期间更改，请重新预览。")
                 return
-            rows, notices = result
+            rows, notices, sources = result
             preview_key = snapshot
             if notices:
                 warnings.set("\n".join(notices))
             show()
             export_button.configure(state="normal")
-        work(lambda: build_preview(Path(snapshot[0]), Path(snapshot[1]), *snapshot[2:]), done)
+        work(lambda: capture_preview(Path(snapshot[0]), Path(snapshot[1]), *snapshot[2:]), done)
 
     def export():
         if preview_key is None or preview_key != key():
@@ -185,7 +225,8 @@ def build_window(root):
             status.set(f"已保存 {len(selection)} 行：{path}")
             if preview_key is not None and preview_key == key():
                 export_button.configure(state="normal")
-        work(lambda: write_report(path, selection), done)
+        checked_sources = sources
+        work(lambda: export_preview(path, selection, checked_sources), done)
 
     def close():
         if busy:

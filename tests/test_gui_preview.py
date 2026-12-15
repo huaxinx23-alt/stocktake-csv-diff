@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from stockdiff_gui import build_preview, build_window, visible_rows, write_report
+from stockdiff_gui import (PreviewOutOfDate, build_preview, build_window,
+                           capture_preview, export_preview, visible_rows, write_report)
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -38,6 +39,36 @@ class PreviewLogicTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 write_report(p, rows)
         self.assertEqual(before, (book.read_bytes(), count.read_bytes()))
+
+    def test_changed_or_missing_source_requires_a_new_preview(self):
+        with tempfile.TemporaryDirectory() as t:
+            book, count, result = (Path(t) / name for name in
+                                   ("book.csv", "count.csv", "out.csv"))
+            book.write_text("仓库,SKU,账面数\nA,0007,10\n", encoding="utf-8-sig")
+            old = "仓库,SKU,实盘数\nA,0007,9\n".encode("gb18030")
+            count.write_bytes(old)
+            args = book, count, "utf-8-sig", "gb18030"
+            rows, _, sources = capture_preview(*args)
+            self.assertEqual(rows[0][4], -1)
+            orig = count.stat()
+            changed = old.replace(b",9", b",2")
+            count.write_bytes(changed)
+            os.utime(count, ns=(orig.st_atime_ns, orig.st_mtime_ns))
+            self.assertEqual(count.stat().st_size, orig.st_size)
+            self.assertEqual(count.stat().st_mtime_ns, orig.st_mtime_ns)
+            with self.assertRaisesRegex(PreviewOutOfDate, "实盘表已更改"):
+                export_preview(result, rows, sources)
+            self.assertFalse(result.exists())
+            count.unlink()
+            with self.assertRaisesRegex(PreviewOutOfDate, "实盘表无法读取"):
+                export_preview(result, rows, sources)
+            self.assertFalse(result.exists())
+            count.write_bytes(changed)
+            rows, _, sources = capture_preview(*args)
+            export_preview(result, rows, sources)
+            with result.open(encoding="utf-8-sig", newline="") as f:
+                self.assertEqual(list(csv.DictReader(f))[0]["差额"], "-8")
+            self.assertEqual(count.read_bytes(), changed)
 
     def test_invalid_file_does_not_return_a_preview(self):
         with tempfile.TemporaryDirectory() as t:
@@ -112,6 +143,30 @@ class VisibleWidgetSmokeTests(unittest.TestCase):
             self.assertFalse(filter_button.instate(["disabled"]))
             self.assertFalse(export.instate(["disabled"]))
             self.assertEqual(second.read_bytes(), original)
+            book, count, fresh = (Path(t) / name for name in
+                                  ("book.csv", "count.csv", "fresh.csv"))
+            book.write_text("仓库,SKU,账面数\nA,0007,10\n", encoding="utf-8")
+            count.write_text("仓库,SKU,实盘数\nA,0007,9\n", encoding="utf-8")
+            paths[0].set(str(book))
+            paths[1].set(str(count))
+            preview.invoke()
+            wait_until(lambda: not export.instate(["disabled"]))
+            row = grid.item(grid.get_children()[0], "values")
+            self.assertEqual(str(row[4]), "-1")
+            count.write_text("仓库,SKU,实盘数\nA,0007,2\n", encoding="utf-8")
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(fresh)):
+                export.invoke()
+                wait_until(lambda: status.get().startswith("未完成"))
+                self.assertIn("实盘表已更改", status.get())
+                self.assertTrue(export.instate(["disabled"]))
+                self.assertFalse(fresh.exists())
+                self.assertEqual(len(grid.get_children()), 0)
+                preview.invoke()
+                wait_until(lambda: not export.instate(["disabled"]))
+                export.invoke()
+                wait_until(lambda: status.get().startswith("已保存"))
+            with fresh.open(encoding="utf-8-sig", newline="") as f:
+                self.assertEqual(list(csv.DictReader(f))[0]["差额"], "-8")
         paths[1].set("changed.csv")
         self.assertTrue(export.instate(["disabled"]))
         self.assertEqual(len(grid.get_children()), 0)
