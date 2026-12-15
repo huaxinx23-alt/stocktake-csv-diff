@@ -20,12 +20,20 @@ py -3 stockdiff.py examples/book.csv examples/count.csv -o exceptions.csv --exce
 
 CSV 省略「一致」行，但仍保留未盘及账面无记录；终端汇总仍统计全部。全部一致时，异常 CSV 只有表头。
 
+## 在 Excel 里核对
+
+要直接打开报告，不用手动把 SKU 列改为文本，可以把输出名设为 .xlsx：
+
+    py -3 stockdiff.py examples/book.csv examples/count.csv -o report.xlsx --exceptions-only
+
+Excel 报告中仓库、SKU、状态是文本，件数仍是数字。前导零和长 SKU 不会被当作数字改写；源 CSV 若已经丢了数字，工具无法还原。
+
 ## 输入约定
 
 - 账面：`仓库,SKU,账面数`；实盘：`仓库,SKU,实盘数`。也支持 `warehouse,sku,expected` / `warehouse,sku,counted`。可以有其他列。
 - 单位是物理整件，不是销售包；同一个仓库 + SKU 在每份表中只能出现一次。工具不猜重复行是拆分数量还是重复录入。
-- 默认 UTF-8（接受 BOM）。旧版 Excel 导出如果是 GBK，可对对应文件指定 `--book-encoding gb18030`、`--count-encoding gb18030`。只支持逗号分隔 CSV，不直接读 XLSX。
-- SKU 按文本比较，保留前导零；Excel 打开报告时用“自文本/CSV”导入并将 SKU 列设为文本。程序会给有常见公式前缀的仓库/SKU 加单引号，报告用于人工核对，不应回导当主数据。
+- 默认 UTF-8（接受 BOM）。旧版 Excel 导出如果是 GBK，可对对应文件指定 `--book-encoding gb18030`、`--count-encoding gb18030`。输入只支持逗号分隔 CSV；XLSX 仅支持输出。
+- SKU 按文本比较，保留前导零；Excel 打开 CSV 报告时用“自文本/CSV”导入并将 SKU 列设为文本。程序会给有常见公式前缀的仓库/SKU 加单引号，报告用于人工核对，不应回导当主数据。
 - 只有两边都有数字时才计算 `实盘 − 账面`。缺失、未盘和零分别处理。
 
 ## 验证

@@ -4,6 +4,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 from stockdiff import read_rows, reconcile, spreadsheet_text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,6 +72,38 @@ class StockDiffTests(unittest.TestCase):
             reader = csv.DictReader(stream)
             self.assertEqual(reader.fieldnames, ["仓库", "SKU", "账面数", "实盘数", "差额", "状态"])
             self.assertEqual(list(reader), [])
+
+    def test_xlsx_uses_text_for_identifiers_and_numbers_for_counts(self):
+        book = self.source("book.csv", "warehouse,sku,book\n测试仓,0007,5\n测试仓,9000000000000001,3\n测试仓,=1+1,1\n")
+        count = self.source("count.csv", "warehouse,sku,count\n测试仓,0007,0\n测试仓,9000000000000001,\n测试仓,=1+1,2\n")
+        before = book.read_bytes(), count.read_bytes()
+        target = self.folder / "report.xlsx"
+        self.assertEqual(self.cli(book, count, target, "--exceptions-only").returncode, 0)
+        with ZipFile(target) as pack:
+            self.assertIsNone(pack.testzip())
+            sheet = ET.fromstring(pack.read("xl/worksheets/sheet1.xml"))
+        ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        cells = {c.attrib["r"]: c for c in sheet.findall(".//s:c", ns)}
+        for coord, value in (("B2", "0007"), ("B3", "9000000000000001"), ("B4", "=1+1")):
+            self.assertEqual(cells[coord].attrib["t"], "inlineStr")
+            self.assertEqual(cells[coord].find("s:is/s:t", ns).text, value)
+        self.assertFalse(sheet.findall(".//s:f", ns))
+        self.assertEqual(cells["D2"].attrib["t"], "n")
+        self.assertEqual(cells["D2"].find("s:v", ns).text, "0")
+        self.assertEqual(cells["E2"].find("s:v", ns).text, "-5")
+        self.assertNotIn("D3", cells)
+        self.assertNotIn("E3", cells)
+        self.assertEqual(before, (book.read_bytes(), count.read_bytes()))
+        first = target.read_bytes()
+        self.assertEqual(self.cli(book, count, target).returncode, 2)
+        self.assertEqual(first, target.read_bytes())
+
+    def test_xlsx_invalid_xml_text_leaves_no_file(self):
+        book = self.source("book.csv", "warehouse,sku,book\nA,00\x001,5\n")
+        count = self.source("count.csv", "warehouse,sku,count\n")
+        target = self.folder / "report.xlsx"
+        self.assertEqual(self.cli(book, count, target).returncode, 2)
+        self.assertFalse(target.exists())
 
     def test_no_overwrite(self):
         target = self.source("report.csv", "keep")

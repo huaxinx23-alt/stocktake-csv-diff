@@ -7,6 +7,9 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
+from itertools import chain
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile, ZIP_DEFLATED
 
 ALIASES = {
     "warehouse": {"仓库", "warehouse"},
@@ -73,11 +76,76 @@ def spreadsheet_text(value):
     """Neutralize common spreadsheet formula prefixes in free-text cells."""
     return "'" + value if value.startswith(("=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠")) else value
 
+
+# Minimal, single-sheet SpreadsheetML. All free text is stored as text cells.
+_SHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
+_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
+_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+_ILLEGAL_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+_ESCAPED_XLSX = re.compile(r"_x[0-9a-fA-F]{4}_")
+
+
+def xlsx_bytes(rows):
+    if len(rows) > 1_048_575:
+        raise ValueError("数据超过 Excel 单工作表行数上限，请改用 CSV")
+    sheet = ET.Element("worksheet", xmlns=_SHEET)
+    cols = ET.SubElement(sheet, "cols")
+    for pos, width in enumerate((18, 24, 16, 16, 16, 24), 1):
+        ET.SubElement(cols, "col", min=str(pos), max=str(pos), width=str(width), customWidth="1")
+    data = ET.SubElement(sheet, "sheetData")
+    for number, values in enumerate(chain((FIELDS,), rows), 1):
+        row = ET.SubElement(data, "row", r=str(number))
+        for column, value in zip("ABCDEF", values):
+            if value is None:
+                continue
+            addr = column + str(number)
+            if isinstance(value, int):
+                ET.SubElement(ET.SubElement(row, "c", r=addr, t="n"), "v").text = str(value)
+            else:
+                if _ILLEGAL_XML.search(value) or len(value.encode("utf-16-le")) // 2 > 32767:
+                    raise ValueError(f"单元格 {addr} 含 Excel 不支持的字符或长度，请核对输入")
+                cell = ET.SubElement(row, "c", r=addr, t="inlineStr")
+                text = ET.SubElement(ET.SubElement(cell, "is"), "t")
+                text.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+                text.text = _ESCAPED_XLSX.sub(lambda match: "_x005F_" + match[0][1:], value)
+    ET.SubElement(sheet, "autoFilter", ref=f"A1:F{len(rows) + 1}")
+    parts = {
+        "[Content_Types].xml": (
+            f'<Types xmlns="{_TYPES}">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            f'<Override PartName="/xl/workbook.xml" ContentType="{_MIME}.sheet.main+xml"/>'
+            f'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="{_MIME}.worksheet+xml"/>'
+            '</Types>'
+        ),
+        "_rels/.rels": (
+            f'<Relationships xmlns="{_PKG}"><Relationship Id="rId1" '
+            f'Type="{_REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>'
+        ),
+        "xl/workbook.xml": (
+            f'<workbook xmlns="{_SHEET}" xmlns:r="{_REL}"><sheets>'
+            '<sheet name="对账" sheetId="1" r:id="rId1"/></sheets></workbook>'
+        ),
+        "xl/_rels/workbook.xml.rels": (
+            f'<Relationships xmlns="{_PKG}"><Relationship Id="rId1" '
+            f'Type="{_REL}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'
+        ),
+        "xl/worksheets/sheet1.xml": ET.tostring(sheet, encoding="utf-8", xml_declaration=True),
+    }
+    out = io.BytesIO()
+    with ZipFile(out, "w", compression=ZIP_DEFLATED) as archive:
+        for name, content in parts.items():
+            archive.writestr(name, content)
+    return out.getvalue()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="按仓库和 SKU 对比账面、实盘 CSV，仅生成核对报告。")
     parser.add_argument("book", type=Path, help="账面 CSV")
     parser.add_argument("count", type=Path, help="实盘 CSV")
-    parser.add_argument("-o", "--output", type=Path, required=True, help="报告路径，不覆盖已存在文件")
+    parser.add_argument("-o", "--output", type=Path, required=True, help="报告路径（.xlsx 为 Excel，其余为 CSV），不覆盖已存在文件")
     parser.add_argument("--exceptions-only", action="store_true", help="只输出盘盈、盘亏、未盘或账面无记录；汇总仍统计全部")
     for name in ("book", "count"):
         parser.add_argument("--" + name + "-encoding", choices=("utf-8-sig", "gb18030"), default="utf-8-sig")
@@ -90,13 +158,18 @@ def main(argv=None):
         rows = list(reconcile(book, count))
         report_rows = [row for row in rows if row[-1] != "一致"] if args.exceptions_only else rows
         # Validate and serialize completely before creating the output.
-        out = io.StringIO(newline="")
-        writer = csv.writer(out)
-        writer.writerow(FIELDS)
-        for wh, sku, expected, observed, delta, status in report_rows:
-            writer.writerow((spreadsheet_text(wh), spreadsheet_text(sku), expected, observed, delta, status))
-        with args.output.open("x", encoding="utf-8-sig", newline="") as target:
-            target.write(out.getvalue())
+        if args.output.suffix.lower() == ".xlsx":
+            workbook = xlsx_bytes(report_rows)
+            with args.output.open("xb") as target:
+                target.write(workbook)
+        else:
+            out = io.StringIO(newline="")
+            writer = csv.writer(out)
+            writer.writerow(FIELDS)
+            for wh, sku, expected, observed, delta, status in report_rows:
+                writer.writerow((spreadsheet_text(wh), spreadsheet_text(sku), expected, observed, delta, status))
+            with args.output.open("x", encoding="utf-8-sig", newline="") as target:
+                target.write(out.getvalue())
     except (OSError, ValueError) as exc:
         print(f"未能生成报告：{exc}", file=sys.stderr)
         return 2
