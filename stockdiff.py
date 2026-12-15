@@ -242,8 +242,13 @@ def main(argv=None):
             out = io.StringIO(newline="")
             writer = csv.writer(out)
             writer.writerow(FIELDS)
+            exported_keys = set()
             for wh, sku, expected, observed, delta, status in report_rows:
-                writer.writerow((spreadsheet_text(wh), spreadsheet_text(sku), expected, observed, delta, status))
+                key = spreadsheet_text(wh), spreadsheet_text(sku)
+                if key in exported_keys:
+                    raise ValueError("不同的仓库和 SKU 组合在 CSV 中会显示相同，请改用 .xlsx 输出")
+                exported_keys.add(key)
+                writer.writerow((*key, expected, observed, delta, status))
             with args.output.open("x", encoding="utf-8-sig", newline="") as target:
                 target.write(out.getvalue())
     except (OSError, ValueError) as exc:
