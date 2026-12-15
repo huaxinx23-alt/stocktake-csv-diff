@@ -155,6 +155,22 @@ def xlsx_bytes(rows):
     return out.getvalue()
 
 
+def write_report(path, report_rows):
+    # Validate and serialize completely before creating the output.
+    if path.suffix.lower() == ".xlsx":
+        workbook = xlsx_bytes(report_rows)
+        with path.open("xb") as target:
+            target.write(workbook)
+    else:
+        out = io.StringIO(newline="")
+        writer = csv.writer(out)
+        writer.writerow(FIELDS)
+        for wh, sku, expected, observed, delta, status in report_rows:
+            writer.writerow((spreadsheet_text(wh), spreadsheet_text(sku), expected, observed, delta, status))
+        with path.open("x", encoding="utf-8-sig", newline="") as target:
+            target.write(out.getvalue())
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="按仓库和 SKU 对比账面、实盘 CSV，仅生成核对报告。")
     parser.add_argument("book", type=Path, help="账面 CSV")
@@ -171,19 +187,7 @@ def main(argv=None):
             raise ValueError("两份文件都没有数据行")
         rows = list(reconcile(book, count))
         report_rows = [row for row in rows if row[-1] != "一致"] if args.exceptions_only else rows
-        # Validate and serialize completely before creating the output.
-        if args.output.suffix.lower() == ".xlsx":
-            workbook = xlsx_bytes(report_rows)
-            with args.output.open("xb") as target:
-                target.write(workbook)
-        else:
-            out = io.StringIO(newline="")
-            writer = csv.writer(out)
-            writer.writerow(FIELDS)
-            for wh, sku, expected, observed, delta, status in report_rows:
-                writer.writerow((spreadsheet_text(wh), spreadsheet_text(sku), expected, observed, delta, status))
-            with args.output.open("x", encoding="utf-8-sig", newline="") as target:
-                target.write(out.getvalue())
+        write_report(args.output, report_rows)
     except (OSError, ValueError) as exc:
         print(f"未能生成报告：{exc}", file=sys.stderr)
         return 2

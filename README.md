@@ -2,6 +2,14 @@
 
 在本地对比账面库存和实盘数量。适合手工盘点后的第一轮核对。不联网、不依赖第三方 Python 包，不修改原文件，不写入 ERP。
 
+## 试用桌面界面（预览版）
+
+安装带有 Tkinter 的 Python 后，在完整源码目录启动：
+
+    py -3 stockdiff_gui.py
+
+选择两份 CSV，各自选编码，点击「核对预览」，再选 CSV 或 XLSX 导出。屏幕最多预览前 500 行，导出包含当前筛选范围内的所有行。导出的是刚才核对的快照，源表若有更新，请重新预览。不会覆盖已有报告。Linux/macOS 可用 python3；没有桌面环境或 Tkinter 时可继续用命令行。
+
 ## 快速试用（Windows PowerShell，Python 3.9+）
 
 在项目目录打开 PowerShell，运行：
