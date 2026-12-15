@@ -2,6 +2,7 @@ import csv
 import os
 import tempfile
 import time
+from threading import Event
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -58,7 +59,7 @@ class VisibleWidgetSmokeTests(unittest.TestCase):
         except tk.TclError as exc:
             self.skipTest(str(exc))
         self.addCleanup(root.destroy)
-        paths, preview, export, grid, status = build_window(root)
+        paths, preview, export, filter_button, grid, status = build_window(root)
         self.assertTrue(export.instate(["disabled"]))
         paths[0].set(str(EXAMPLES / "book.csv"))
         paths[1].set(str(EXAMPLES / "count.csv"))
@@ -75,11 +76,42 @@ class VisibleWidgetSmokeTests(unittest.TestCase):
         self.assertEqual(len(grid.get_children()), 6)
         with tempfile.TemporaryDirectory() as t:
             path = Path(t) / "review.csv"
-            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(path)):
+            started, unpause = Event(), Event()
+            def gated_save(target, selection):
+                started.set()
+                if not unpause.wait(4):
+                    raise RuntimeError("gated save timed out")
+                write_report(target, selection)
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(path)), \
+                 patch("stockdiff_gui.write_report", side_effect=gated_save):
                 export.invoke()
+                try:
+                    self.assertTrue(started.wait(4))
+                    self.assertTrue(filter_button.instate(["disabled"]))
+                    filter_button.invoke()
+                    self.assertTrue(filter_button.instate(["selected"]))
+                    self.assertEqual(len(grid.get_children()), 6)
+                finally:
+                    unpause.set()
                 wait_until(lambda: status.get().startswith("已保存"))
+            self.assertFalse(filter_button.instate(["disabled"]))
             with path.open(encoding="utf-8-sig", newline="") as f:
                 self.assertEqual(len(list(csv.DictReader(f))), 6)
+            filter_button.invoke()
+            self.assertEqual(len(grid.get_children()), 7)
+            second = Path(t) / "all.csv"
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(second)):
+                export.invoke()
+                wait_until(lambda: status.get().startswith("已保存"))
+            with second.open(encoding="utf-8-sig", newline="") as f:
+                self.assertEqual(len(list(csv.DictReader(f))), 7)
+            original = second.read_bytes()
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(second)):
+                export.invoke()
+                wait_until(lambda: status.get().startswith("未完成"))
+            self.assertFalse(filter_button.instate(["disabled"]))
+            self.assertFalse(export.instate(["disabled"]))
+            self.assertEqual(second.read_bytes(), original)
         paths[1].set("changed.csv")
         self.assertTrue(export.instate(["disabled"]))
         self.assertEqual(len(grid.get_children()), 0)

@@ -118,6 +118,7 @@ def build_window(root):
     def work(fn, after):
         nonlocal busy
         busy = True
+        filter_button.state(["disabled"])
         preview_button.configure(state="disabled")
         export_button.configure(state="disabled")
         def run():
@@ -133,6 +134,7 @@ def build_window(root):
                 root.after(50, poll)
                 return
             busy = False
+            filter_button.state(["!disabled"])
             preview_button.configure(state="normal")
             if error:
                 status.set(f"未完成：{error}")
@@ -193,15 +195,16 @@ def build_window(root):
 
     preview_button = ttk.Button(bar, text="核对预览", command=preview)
     preview_button.pack(side="left")
-    ttk.Checkbutton(bar, text="只看待核对", variable=exceptions,
-                    command=lambda: show() if preview_key is not None and not busy else None).pack(side="left", padx=12)
+    filter_button = ttk.Checkbutton(bar, text="只看待核对", variable=exceptions,
+                                    command=lambda: show() if preview_key is not None and not busy else None)
+    filter_button.pack(side="left", padx=12)
     export_button = ttk.Button(bar, text="导出报告…", command=export, state="disabled")
     export_button.pack(side="right")
     for v in (*paths, *enc):
         v.trace_add("write", invalidate)
     root.protocol("WM_DELETE_WINDOW", close)
     # Return widget controls for an isolated integration smoke test.
-    return paths, preview_button, export_button, grid, status
+    return paths, preview_button, export_button, filter_button, grid, status
 
 
 def main():
