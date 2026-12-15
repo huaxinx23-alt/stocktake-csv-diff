@@ -1,0 +1,94 @@
+import csv
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from stockdiff import read_rows, reconcile, spreadsheet_text
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class StockDiffTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.folder = Path(self.temp.name)
+
+    def source(self, name, data, encoding="utf-8-sig"):
+        p = self.folder / name
+        p.write_text(data, encoding=encoding)
+        return p
+
+    def cli(self, book, count, target, *args):
+        return subprocess.run([sys.executable, str(ROOT / "stockdiff.py"), str(book), str(count),
+                               "-o", str(target), *args], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+
+    def test_end_to_end(self):
+        target = self.folder / "report.csv"
+        result = self.cli(ROOT/"examples/book.csv", ROOT/"examples/count.csv", target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with target.open(encoding="utf-8-sig", newline="") as stream:
+            rows = {(r["仓库"], r["SKU"]): (r["实盘数"], r["差额"], r["状态"])
+                    for r in csv.DictReader(stream)}
+        self.assertEqual(rows, {
+          ("自发仓","00017"): ("9","-3","盘亏"), ("自发仓","00018"): ("10","2","盘盈"),
+          ("自发仓","00019"): ("","","未盘"), ("自发仓","00020"): ("0","-3","盘亏"),
+          ("自发仓","00021"): ("2","","账面无记录"), ("自发仓","00022"): ("","","未盘"),
+          ("云仓","00017"): ("4","0","一致")})
+
+    def test_exact_identifiers_in_chinese_bom_csv(self):
+        book = self.source("book.csv", "仓库,SKU,账面数\n测试仓,0007,5\n测试仓,7,5\n测试仓,9000000000000001,4\n测试仓,9000000000000002,3\n")
+        count = self.source("count.csv", "仓库,SKU,实盘数\n测试仓,0007,0\n测试仓,7,5\n测试仓,9000000000000001,3\n测试仓,9000000000000002,\n")
+        before = (book.read_bytes(), count.read_bytes())
+        out = self.folder / "check.csv"
+        self.assertEqual(self.cli(book, count, out).returncode, 0)
+        with out.open(encoding="utf-8-sig", newline="") as stream:
+            rows = {r["SKU"]: (r["差额"], r["状态"]) for r in csv.DictReader(stream)}
+        self.assertEqual(rows, {"0007": ("-5", "盘亏"), "7": ("0", "一致"),
+                                "9000000000000001": ("-1", "盘亏"),
+                                "9000000000000002": ("", "未盘")})
+        self.assertEqual(before, (book.read_bytes(), count.read_bytes()))
+
+    def test_no_overwrite(self):
+        target = self.source("report.csv", "keep")
+        result = self.cli(ROOT/"examples/book.csv", ROOT/"examples/count.csv", target)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(target.read_text(encoding="utf-8-sig"), "keep")
+
+    def test_reject_duplicate(self):
+        p = self.source("x.csv", "仓库,SKU,账面数\nA,01,4\nA,01,1\n")
+        with self.assertRaisesRegex(ValueError, "重复"):
+            read_rows(p, "book", "utf-8-sig")
+
+    def test_reject_invalid_and_short_rows(self):
+        for body in ("A,01,2.5\n", "A,01,-1\n", "A,01,\n", "A,01\n"):
+            with self.subTest(body=body):
+                p = self.source("x.csv", "warehouse,sku,expected\n" + body)
+                with self.assertRaises(ValueError):
+                    read_rows(p, "book", "utf-8-sig")
+
+    def test_quoted_gb18030(self):
+        p = self.source("legacy.csv", '仓库,SKU,实盘数\n"仓库,一",001,2\n', "gb18030")
+        self.assertEqual(read_rows(p, "count", "gb18030"), {("仓库,一","001"): 2})
+
+    def test_missing_is_not_zero(self):
+        result = list(reconcile({("A","01"): 0}, {("A","02"): None}))
+        self.assertEqual(result, [("A","01",0,None,None,"未盘"),
+                                  ("A","02",None,None,None,"账面无记录且未盘")])
+
+    def test_ambiguous_header(self):
+        p = self.source("x.csv", "仓库,warehouse,sku,book\nA,A,01,1\n")
+        with self.assertRaisesRegex(ValueError, "恰好"):
+            read_rows(p, "book", "utf-8-sig")
+
+    def test_invalid_input_does_not_create_report(self):
+        p = self.source("x.csv", "warehouse,sku,expected\nA,A,1\nA,A,2\n")
+        out = self.folder / "report.csv"
+        self.assertEqual(self.cli(p, ROOT/"examples/count.csv", out).returncode, 2)
+        self.assertFalse(out.exists())
+
+    def test_report_text_escaping(self):
+        for text in ("=1+1", "+x", "-x", "@x", "＝x"):
+            self.assertEqual(spreadsheet_text(text), "'" + text)
+        self.assertEqual(spreadsheet_text("00017"), "00017")

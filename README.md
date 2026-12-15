@@ -1,0 +1,31 @@
+# 库存盘点对账 · stocktake-csv-diff
+
+在本地对比账面库存和实盘数量。适合手工盘点后的第一轮核对。不联网、不依赖第三方 Python 包，不修改原文件，不写入 ERP。
+
+## 快速试用（Windows PowerShell，Python 3.9+）
+
+在项目目录打开 PowerShell，运行：
+
+```powershell
+py -3 stockdiff.py examples/book.csv examples/count.csv -o report.csv
+```
+
+Linux/macOS 可用 `python3` 替代 `py -3`。输出必须是尚未存在的路径。示例全是虚构数据。示例中自发仓的 00017 少了 3 件，云仓的 00017 一致；00020 明确实盘为 0，算盘亏；00019 实盘空白，算未盘；00022 在实盘表中没有记录，也算未盘；00021 没有账面记录，单列待查，不擅自按账面 0 算盘盈。
+
+## 输入约定
+
+- 账面：`仓库,SKU,账面数`；实盘：`仓库,SKU,实盘数`。也支持 `warehouse,sku,expected` / `warehouse,sku,counted`。可以有其他列。
+- 单位是物理整件，不是销售包；同一个仓库 + SKU 在每份表中只能出现一次。工具不猜重复行是拆分数量还是重复录入。
+- 默认 UTF-8（接受 BOM）。旧版 Excel 导出如果是 GBK，可对对应文件指定 `--book-encoding gb18030`、`--count-encoding gb18030`。只支持逗号分隔 CSV，不直接读 XLSX。
+- SKU 按文本比较，保留前导零；Excel 打开报告时用“自文本/CSV”导入并将 SKU 列设为文本。程序会给有常见公式前缀的仓库/SKU 加单引号，报告用于人工核对，不应回导当主数据。
+- 只有两边都有数字时才计算 `实盘 − 账面`。缺失、未盘和零分别处理。
+
+## 验证
+
+```powershell
+py -3 -m unittest discover -s tests -v
+```
+
+## 许可证
+
+[MIT](LICENSE)。反馈时请使用虚构数据，不要附上真实库存或订单。
