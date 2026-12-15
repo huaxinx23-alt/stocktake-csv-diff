@@ -1,4 +1,5 @@
 import csv
+import os
 import subprocess
 import sys
 import tempfile
@@ -21,10 +22,11 @@ class StockDiffTests(unittest.TestCase):
         p.write_text(data, encoding=encoding)
         return p
 
-    def cli(self, book, count, target, *args):
+    def cli(self, book, count, target, *args, encoding=None):
         return subprocess.run([sys.executable, str(ROOT / "stockdiff.py"), str(book), str(count),
                                "-o", str(target), *args], capture_output=True, text=True,
-                              encoding="utf-8", errors="replace")
+                              encoding="utf-8", errors="strict",
+                              env=None if encoding is None else dict(os.environ, PYTHONIOENCODING=encoding))
 
     def test_end_to_end(self):
         target = self.folder / "report.csv"
@@ -104,6 +106,22 @@ class StockDiffTests(unittest.TestCase):
         target = self.folder / "report.xlsx"
         self.assertEqual(self.cli(book, count, target).returncode, 2)
         self.assertFalse(target.exists())
+
+    def test_redirected_legacy_encoding_success_and_error(self):
+        book = ROOT / "examples/book.csv"
+        count = ROOT / "examples/count.csv"
+        target = self.folder / "report.xlsx"
+        result = self.cli(book, count, target, encoding="cp1252")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("已生成", result.stdout)
+        with ZipFile(target) as pack:
+            self.assertIsNone(pack.testzip())
+        invalid = self.source("bad.csv", "仓库,SKU,账面数\nA,01,一\n")
+        rejected = self.folder / "rejected.csv"
+        result = self.cli(invalid, count, rejected, encoding="cp1252")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("整件数", result.stderr)
+        self.assertFalse(rejected.exists())
 
     def test_no_overwrite(self):
         target = self.source("report.csv", "keep")

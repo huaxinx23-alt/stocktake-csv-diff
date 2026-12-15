@@ -180,5 +180,14 @@ def main(argv=None):
     print(f"已生成 {args.output}：{coverage}；" + "、".join(f"{k} {v}" for k, v in sorted(summary.items())))
     return 0
 
+def cli_entry():
+    # Windows pipes often inherit an ANSI code page. Emit UTF-8 diagnostics
+    # when redirected, without changing the encoding of an interactive console.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and not stream.isatty() and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    return main()
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_entry())
