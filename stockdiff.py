@@ -259,6 +259,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         profile = load_profile(args.profile) if args.profile else {}
+        if (profile and profile["book"][1]["quantity"] == profile["count"][1]["quantity"]
+                and args.book.samefile(args.count)):
+            raise ValueError("账面和实盘不能使用同一文件的同一数量列。请选择另一份文件或映射到不同数量列。")
         book = read_rows(args.book, "book", args.book_encoding, profile.get("book"))
         count = read_rows(args.count, "count", args.count_encoding, profile.get("count"))
         if not book and not count:
