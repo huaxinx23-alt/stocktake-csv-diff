@@ -38,6 +38,8 @@ Excel 报告中仓库、SKU、状态是文本，件数仍是数字。前导零�
 
 不同系统把同一列叫「区域」「配送仓」或「库区」时，不必每次手工改 CSV。按两份表分别配置仓库（warehouse）、SKU（sku）、代表物理件数的数量（quantity）。先复制 [虚构示例规则](examples/import-profile/profile.json)，在 headers 写下该来源的完整表头，在 columns 指定用哪三列。不要把「可售」「已预留」误选成物理库存。
 
+示例把「内部货号」和「扫码编号」都映射为 SKU，因为示例里的扫码值本来就是同一套内部货号。导入规则只选列，不转换编号。如果扫码得到的是条码或供应商货号，请先按已核实的对照表换成内部 SKU，再导出用于对账的 CSV；编号文字相同也不代表是同一商品。
+
 账面和实盘不能指向同一份文件的同一个数量列。若系统把两种数量放在同一个 CSV，可以传入同一文件，但要为两边明确指定不同的数量列。
 
     py -3 stockdiff.py examples/import-profile/book.csv examples/import-profile/count.csv --profile examples/import-profile/profile.json -o review.xlsx
