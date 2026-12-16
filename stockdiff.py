@@ -160,7 +160,7 @@ _PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
 _TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
 _MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml"
 _ILLEGAL_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
-_ESCAPED_XLSX = re.compile(r"_x[0-9a-fA-F]{4}_")
+_ESCAPED_XLSX = re.compile(r"_(?=x[0-9a-fA-F]{4}[_\r])|\r")
 
 
 def xlsx_bytes(rows):
@@ -185,7 +185,11 @@ def xlsx_bytes(rows):
                 cell = ET.SubElement(row, "c", r=addr, t="inlineStr")
                 text = ET.SubElement(ET.SubElement(cell, "is"), "t")
                 text.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
-                text.text = _ESCAPED_XLSX.sub(lambda match: "_x005F_" + match[0][1:], value)
+                # XML normalizes raw CR to LF. Also shield literal escape prefixes,
+                # including when a CR escape supplies their closing underscore.
+                text.text = _ESCAPED_XLSX.sub(
+                    lambda match: "_x000D_" if match[0] == "\r" else "_x005F_", value
+                )
     ET.SubElement(sheet, "autoFilter", ref=f"A1:F{len(rows) + 1}")
     parts = {
         "[Content_Types].xml": (
