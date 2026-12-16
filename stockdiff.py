@@ -3,11 +3,13 @@
 import argparse
 import csv
 import io
+import os
 import json
 import re
 import sys
 from collections import Counter
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from itertools import chain
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile, ZIP_DEFLATED
@@ -215,6 +217,32 @@ def xlsx_bytes(rows):
     return out.getvalue()
 
 
+def publish_report(path, content):
+    """Close the staged report before making its final name visible."""
+    temporary_path = None
+    try:
+        with NamedTemporaryFile(dir=path.parent, prefix=".stockdiff-", suffix=".tmp", delete=False) as target:
+            temporary_path = Path(target.name)
+            target.write(content)
+        if os.name == "nt":
+            # Windows rename fails if the destination exists.
+            os.rename(temporary_path, path)
+        else:
+            # POSIX rename may overwrite the destination, but link cannot.
+            try:
+                os.link(temporary_path, path)
+            except FileExistsError:
+                raise
+            except OSError as exc:
+                raise OSError(f"无法安全保存到 {path}，请尝试选择本地磁盘的其他目录：{exc}") from exc
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError as exc:
+                print(f"未能清除临时报告 {temporary_path}：{exc}", file=sys.stderr)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="按仓库和 SKU 对比账面、实盘 CSV，仅生成核对报告。")
     parser.add_argument("book", type=Path, help="账面 CSV")
@@ -235,9 +263,7 @@ def main(argv=None):
         report_rows = [row for row in rows if row[-1] != "一致"] if args.exceptions_only else rows
         # Validate and serialize completely before creating the output.
         if args.output.suffix.lower() == ".xlsx":
-            workbook = xlsx_bytes(report_rows)
-            with args.output.open("xb") as target:
-                target.write(workbook)
+            content = xlsx_bytes(report_rows)
         else:
             out = io.StringIO(newline="")
             writer = csv.writer(out)
@@ -249,8 +275,8 @@ def main(argv=None):
                     raise ValueError("不同的仓库和 SKU 组合在 CSV 中会显示相同，请改用 .xlsx 输出")
                 exported_keys.add(key)
                 writer.writerow((*key, expected, observed, delta, status))
-            with args.output.open("x", encoding="utf-8-sig", newline="") as target:
-                target.write(out.getvalue())
+            content = out.getvalue().encode("utf-8-sig")
+        publish_report(args.output, content)
     except (OSError, ValueError) as exc:
         print(f"未能生成报告：{exc}", file=sys.stderr)
         return 2
