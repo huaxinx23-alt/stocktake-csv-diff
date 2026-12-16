@@ -292,6 +292,8 @@ def main(argv=None):
     except (OSError, ValueError) as exc:
         print(f"未能生成报告：{exc}", file=sys.stderr)
         return 2
+    if args.output.suffix.lower() in {".xls", ".xlsm", ".xlsb", ".xslx"}:
+        print("提醒：报告实际为 CSV，不是 Excel 工作簿。需要工作簿时，请用 .xlsx 重新导出；不要只改文件名。", file=sys.stderr)
     summary = Counter(row[-1] for row in rows)
     coverage = f"共 {len(rows)} 行"
     if args.exceptions_only:
