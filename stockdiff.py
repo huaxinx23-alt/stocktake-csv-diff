@@ -86,7 +86,7 @@ def mapped_fields(header, kind, profile):
     return fields
 
 
-def read_rows(path, kind, encoding, profile=None):
+def read_rows(path, kind, encoding, profile=None, *, padded_keys=None):
     try:
         raw = path.open(encoding=encoding, newline="")
     except OSError as exc:
@@ -105,12 +105,16 @@ def read_rows(path, kind, encoding, profile=None):
                     continue
                 if len(row) != len(header):
                     raise ValueError("列数与表头不一致")
-                wh, sku, qty = (row[fields[key]].strip() for key in ("warehouse", "sku", kind))
+                raw_key = row[fields["warehouse"]], row[fields["sku"]]
+                wh, sku = (value.strip() for value in raw_key)
+                qty = row[fields[kind]].strip()
                 if not wh or not sku:
                     raise ValueError("仓库和 SKU 不能为空")
                 pair = (wh, sku)
                 if pair in found:
                     raise ValueError(f"重复的仓库 + SKU：{wh!r} / {sku!r}，请先核对是否重复记账")
+                if padded_keys is not None and raw_key != pair:
+                    padded_keys[pair] = raw_key
                 if kind == "count" and qty == "":
                     found[pair] = None
                 elif not re.fullmatch(r"[0-9]{1,15}", qty):
@@ -262,8 +266,9 @@ def main(argv=None):
         if (profile and profile["book"][1]["quantity"] == profile["count"][1]["quantity"]
                 and args.book.samefile(args.count)):
             raise ValueError("账面和实盘不能使用同一文件的同一数量列。请选择另一份文件或映射到不同数量列。")
-        book = read_rows(args.book, "book", args.book_encoding, profile.get("book"))
-        count = read_rows(args.count, "count", args.count_encoding, profile.get("count"))
+        book_padding, count_padding = {}, {}
+        book = read_rows(args.book, "book", args.book_encoding, profile.get("book"), padded_keys=book_padding)
+        count = read_rows(args.count, "count", args.count_encoding, profile.get("count"), padded_keys=count_padding)
         if not book and not count:
             raise ValueError("两份文件都没有数据行")
         rows = list(reconcile(book, count))
@@ -292,6 +297,12 @@ def main(argv=None):
     if args.exceptions_only:
         coverage = f"核对 {len(rows)} 行，输出 {len(report_rows)} 条待核对记录"
     print(f"已生成 {args.output}：{coverage}；" + "、".join(f"{k} {v}" for k, v in sorted(summary.items())))
+    padding_mismatches = sum(
+        key in book and key in count and book_padding.get(key, key) != count_padding.get(key, key)
+        for key in book_padding.keys() | count_padding.keys()
+    )
+    if padding_mismatches:
+        print(f"提醒：{padding_mismatches} 个仓库 + SKU 组合仅去掉首尾空白后才匹配，请核对原表。", file=sys.stderr)
     for notice in warehouse_notices(book, count):
         print(notice, file=sys.stderr)
     return 0
