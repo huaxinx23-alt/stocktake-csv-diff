@@ -12,7 +12,9 @@ py -3 stockdiff.py examples/book.csv examples/count.csv -o report.xlsx
 
 用 Excel 人工核对时优先输出 `.xlsx`，它会把 SKU 存成文本，保留前导零。CSV 适合程序处理；若不同的仓库和 SKU 组合在 CSV 中会显示相同，工具会停止并建议改用 `.xlsx`。
 
-Linux/macOS 可用 `python3` 替代 `py -3`。输出必须是尚未存在的路径。若用其他程序捕获命令的输出和报错，按 UTF-8 读取。示例全是虚构数据。示例中自发仓的 00017 少了 3 件，云仓的 00017 一致；00020 明确实盘为 0，算盘亏；00019 实盘空白，算未盘；00022 在实盘表中没有记录，也算未盘；00021 没有账面记录，单列待查，不擅自按账面 0 算盘盈。
+Linux/macOS 可用 `python3` 替代 `py -3`。输出必须是尚未存在的路径。若用其他程序捕获命令的输出和报错，按 UTF-8 读取。示例全是虚构数据。完整报告应有 7 行：一致 1 行、盘亏 2 行、盘盈 1 行、未盘 2 行、账面无记录 1 行。
+
+示例中自发仓的 00017 少了 3 件，云仓的 00017 一致；00020 明确实盘为 0，算盘亏；00019 实盘空白，算未盘；00022 在实盘表中没有记录，也算未盘；00021 没有账面记录，单列待查，不擅自按账面 0 算盘盈。
 
 若只想处理异常，不必在 Excel 里手动筛选。加上 `--exceptions-only`：
 
@@ -20,13 +22,13 @@ Linux/macOS 可用 `python3` 替代 `py -3`。输出必须是尚未存在的路�
 py -3 stockdiff.py examples/book.csv examples/count.csv -o exceptions.csv --exceptions-only
 ```
 
-CSV 省略「一致」行，但仍保留未盘及账面无记录；终端汇总仍统计全部。全部一致时，异常 CSV 只有表头。
+示例异常报告应有 6 行，不含表头。筛选会省略「一致」行，但仍保留未盘及账面无记录；终端汇总仍统计全部 7 行。全部一致时，异常 CSV 只有表头。
 
 ## 在 Excel 里核对
 
-要直接打开报告，不用手动把 SKU 列改为文本，可以把输出名设为 .xlsx：
+可以直接打开上面的完整报告 `report.xlsx`。若只想在 Excel 里看异常，另存为 `exceptions.xlsx`，不会覆盖完整报告：
 
-    py -3 stockdiff.py examples/book.csv examples/count.csv -o report.xlsx --exceptions-only
+    py -3 stockdiff.py examples/book.csv examples/count.csv -o exceptions.xlsx --exceptions-only
 
 Excel 报告中仓库、SKU、状态是文本，件数仍是数字。前导零和长 SKU 不会被当作数字改写；源 CSV 若已经丢了数字，工具无法还原。
 
